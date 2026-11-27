@@ -9,7 +9,7 @@ import asyncio
 from datetime import datetime
 from app.utils.pydanticTypes.User.types import User
 
-async def get_chat_by_id(chat_id: int, cursor: int, data, limit):
+async def get_chat_by_id(chat_id: int, cursor: int, data:User, limit:int)-> ChatApiResponse:
 
     parsed_cursor = cursor if cursor else None
     query = """
@@ -184,7 +184,7 @@ async def get_chat_by_id(chat_id: int, cursor: int, data, limit):
     )
 
 
-async def create_chat(member_id: int, data):
+async def create_chat(member_id: int, data)-> ChatApiResponse:
     if not member_id:
         raise AppError(message="Member id is missing", status=400, success=False)
 
@@ -242,7 +242,7 @@ async def create_chat(member_id: int, data):
     )
 
 
-async def get_all_chats(data:User):
+async def get_all_chats(data:User)-> ChatApiResponse:
     
       chats,groups = await asyncio.gather(
     
@@ -520,7 +520,7 @@ async def get_all_chats(data:User):
           )
       
 
-async def get_all_members(chat_id:int):
+async def get_all_members(chat_id:int)-> ChatApiResponse:
     if not chat_id:
         raise  AppError(message="Chat id is missing", status=400, success=False)
     
@@ -547,7 +547,7 @@ async def get_all_members(chat_id:int):
 
 
 
-async def get_emojis():
+async def get_emojis()-> ChatApiResponse:
     data = await db.query_raw("""
                               
                               select react_id , emoji from reaction
@@ -564,7 +564,7 @@ async def get_emojis():
     )
 
 
-async def get_wallpaper(data):
+async def get_wallpaper(data)-> ChatApiResponse:
     
     wallpaper = await db.query_raw("""
                                    
@@ -585,7 +585,7 @@ async def get_wallpaper(data):
     
  
  
-async def create_group(payload:User ,member_ids:List[int],groupName:str,profile_pic:Optional[str] = None):
+async def create_group(payload:User ,member_ids:List[int],groupName:str,profile_pic:Optional[str] = None)-> ChatApiResponse:
     
     if len(member_ids) <= 0:
         raise AppError(message="Memebrs are missings" , status=400 ,success=False )

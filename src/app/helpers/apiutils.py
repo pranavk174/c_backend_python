@@ -1,13 +1,13 @@
-from typing import List, Literal, Optional, Union
-
-from fastapi import Response
-import uuid
-from app.utils.pydanticTypes.User.types import verifyOtpInput
-from ..utils.database import db
-from ..utils.Apiresponses import User
-from ..utils.Apierros import AppError
-from ..utils.utils import generate_token
+from typing import Literal, Optional, Union
 from datetime import datetime, timedelta, timezone
+import uuid
+from fastapi import Response
+
+from app.utils.pydanticTypes.User.types import verifyOtpInput
+# from app.utils.database import db
+from app.utils.Apiresponses import User
+from app.utils.Apierros import AppError
+from app.utils.utils import generate_token
 
 
 async def responseUpdate(response: Response, user: User, args: verifyOtpInput,tx):

@@ -1,4 +1,6 @@
 import uuid
+import bcrypt
+import re
 
 from app.utils.pydanticTypes.User.types import (
     AccountStatus,
@@ -10,25 +12,21 @@ from app.utils.pydanticTypes.User.types import (
     verifyOtpInput,
 )
 
-from ..utils.database import db
-from ..utils.Apierros import AppError
-from ..utils.Apiresponses import UserApiResponse, ApiResponse
-from ..utils.utils import (
+from app.utils.database import db
+from app.utils.Apierros import AppError
+from app.utils.Apiresponses import UserApiResponse, ApiResponse
+from app.utils.utils import (
     device_check,
     generate_register_token,
     otp_generator,
-    async_util_handeler,
     generate_token,
     tokenValidator,
 )
-from ..helpers.apiutils import accountStatus, responseUpdate
-from ..utils.emailsender import send_mail
-from datetime import datetime, timedelta
-from fastapi import BackgroundTasks, Request, Response
-import asyncio
-import bcrypt
-import re
-import random
+from app.helpers.apiutils import accountStatus, responseUpdate
+# from app.utils.emailsender import send_mail
+from datetime import datetime
+from fastapi import  Request, Response
+
 
 
 from datetime import datetime, timezone
