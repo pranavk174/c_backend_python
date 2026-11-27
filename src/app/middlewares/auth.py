@@ -1,20 +1,42 @@
 from fastapi import Cookie, Depends, HTTPException, Request
 
 from app.utils.Apierros import AppError
-from app.utils.utils import tokenValidator
+from app.utils.utils import device_check, tokenValidator
 from app.utils.database import db
 
 async def is_logged_in(access_token: str | None = Cookie(default=None)):
-    token = access_token
+    token = access_token 
     if not token:
         raise HTTPException(
             detail="User is not logged in ,Access Token is missing", status_code=401
         )
     
     payload = tokenValidator(token, type="access")
-
+    
+    session = await device_check(payload)
+    if(len(session) == 0):
+         raise HTTPException(
+                    detail="User is logged Out ,Session id is invalid", status_code=401
+                )
     return payload
 
+
+async def is_registered(register_token:str | None = Cookie(default= None)):
+    token = register_token
+    if not token:
+        raise HTTPException("Register Token is missing , Verify Otp First")
+    
+    payload = tokenValidator(token,type="access")
+    if payload.get("type") != "register":
+        raise HTTPException(401, "Invalid registration token")
+    
+    reg = await db.query_raw(
+        "select * from register where email = $1 and is_verified = true",
+        payload["email"],
+    )
+    if not reg:
+        raise HTTPException(401, "Email not verified")
+    return payload
 
 async def is_chat_member(chat_id:int,data = Depends(is_logged_in)):
      if not chat_id:

@@ -84,10 +84,11 @@ model devices {
   created_at    DateTime  @default(now()) @db.Timestamptz(6)
   ip_address    String?   @db.VarChar(45)
   location      String    @db.VarChar(200)
-  refresh_token String?   @db.VarChar(500)
+  refresh_token String?   @db.VarChar(1000)
   expires_at    DateTime? @db.Timestamptz(6)
   last_login    DateTime  @default(now()) @db.Timestamptz(6)
   logged_out_at DateTime? @db.Timestamptz(6)
+  session_id    String?   @db.Uuid
   users         users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([user_id, device_id], map: "unique_user_device")
@@ -137,6 +138,7 @@ model message {
   forwarded_from_message_id                                Int?
   is_forwarded                                             Boolean?                @default(false)
   is_deleted                                               Boolean?                @default(false)
+  client_msg_id                                            String?                 @db.Uuid
   attachment                                               attachment[]
   edit_message                                             edit_message[]
   chat                                                     chat                    @relation(fields: [chat_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_chat_id")
@@ -150,6 +152,7 @@ model message {
   message_reaction                                         message_reaction[]
   seen_message                                             seen_message[]
 
+  @@unique([sender_id, client_msg_id], map: "messages_sender_client_msg_uq")
   @@index([chat_id], map: "idx_message_chat_id")
   @@index([created_at], map: "idx_message_created_at")
   @@index([sender_id], map: "idx_message_sender_id")

@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
 
-from app.middlewares.auth import is_logged_in
+from app.middlewares.auth import is_logged_in, is_registered
 from app.utils.Apiresponses import UserApiResponse
 from app.utils.pydanticTypes.User.types import (
     AccountStatus,
+    Register,
     UpdateUserInput,
     UserInput,
     blockUserInput,
@@ -48,8 +49,9 @@ async def oTpVerify(data: verifyOtpInput, response: Response):
 
 
 @user_router.post("/create_profile", response_model=UserApiResponse)
-async def create_profile(data: UserInput):
-    return await create_profile_api(data)
+async def create_profile(data: UserInput, response: Response, reg=Depends(is_registered)):
+ # ye ab dict ko pydantic model me convert kr dega
+    return await create_profile_api(data,response,reg)
 
 
 @user_router.put("/update_profile", response_model=UserApiResponse)
@@ -96,7 +98,6 @@ async def delete_account(
 
 
 @user_router.post("/block-user", response_model=UserApiResponse)
-
 async def block_user(input: blockUserInput, data=Depends(is_logged_in)):
     return await block_user_api(input, data)
 

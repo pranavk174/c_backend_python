@@ -1,5 +1,8 @@
+import uuid
+
 from app.utils.pydanticTypes.User.types import (
     AccountStatus,
+    Register,
     UpdateUserInput,
     User,
     UserInput,
@@ -11,6 +14,8 @@ from ..utils.database import db
 from ..utils.Apierros import AppError
 from ..utils.Apiresponses import UserApiResponse, ApiResponse
 from ..utils.utils import (
+    device_check,
+    generate_register_token,
     otp_generator,
     async_util_handeler,
     generate_token,
@@ -61,9 +66,9 @@ async def sendOtp(email: str):
 """,
             email,
         )
-
-        if registered:
-            await db.query_raw(
+        async with db.tx() as tx:
+            if len(registered) > 0:
+                await tx.query_raw(
                 """
         UPDATE register
         SET otp = $1,
@@ -74,8 +79,8 @@ async def sendOtp(email: str):
                 expires_at,
                 email,
             )
-        else:
-            await db.query_raw(
+            else:
+                await tx.query_raw(
                 """
 
 insert into register (email,otp,expires_at,is_verified) values ($1 ,$2,$3::timestamptz,false)
@@ -91,7 +96,8 @@ insert into register (email,otp,expires_at,is_verified) values ($1 ,$2,$3::times
         # print(exists, "exists")
         exists = existss[0]
         accountStatus(exists)
-        data = await db.query_raw(
+        async with db.tx() as tx:
+            data = await tx.query_raw(
             """
                     INSERT INTO otp (email, otp, expires_at)
     VALUES ($1, $2, $3::timestamptz)
@@ -105,17 +111,11 @@ insert into register (email,otp,expires_at,is_verified) values ($1 ,$2,$3::times
             hashed_otp,
             expires_at,
         )
-        print(
-            otp,
-            "inserted ddataaaaa",
-            hashed_otp,
-            expires_at,
-            email,
-        )
+           
 
-    await async_util_handeler(
-        send_mail(to_email=email, body=otp, subject="Otp Verification")
-    )
+    # await async_util_handeler(
+    #     send_mail(to_email=email, body=otp, subject="Otp Verification")
+    # )
 
     return ApiResponse(
         message=f"Successfully Sent OTP Email {otp}", status=201, success=True
@@ -130,7 +130,7 @@ async def verify_otp(data: verifyOtpInput, response: Response):
     print(email, otp)
 
     if len(otp) != 6 or not email or not re.match(EMAIL_REGEX, email):
-        print((len(otp) != 6 or not email or re.match(EMAIL_REGEX, email)), "condition")
+       
         raise AppError(
             message="Email or OTP is Missing", status=404, success=False, error="error"
         )
@@ -161,13 +161,28 @@ async def verify_otp(data: verifyOtpInput, response: Response):
             raise AppError(
                 message="OTP is Invalid Or Expiredddd", status=401, success=False
             )
-
-        verified = await db.query_raw(
+        async with db.tx() as tx:
+         await tx.query_raw(
             """
-            update register set is_verified = true where email = $1
-""",
+            update register set is_verified = true where email = $1 
+            """,
             email,
         )
+        
+        
+        await tx.query_raw(
+                """
+                                                       
+                            delete  from otp where email = $1 
+                                                       
+                            """,
+                email,
+            )
+
+        register_token = generate_register_token(email, data)
+        response.set_cookie(key="register_token", value=register_token,
+                    httponly=True, secure=False, samesite="lax", max_age=900)
+    
 
         return UserApiResponse(
             message="Successfully Verified OTP",
@@ -186,7 +201,7 @@ async def verify_otp(data: verifyOtpInput, response: Response):
         )
         if len(otpDetails) == 0:
             raise AppError(
-                message=f"OTP dies nt exist in the ser Id Please Send Again",
+                message=f"OTP dees not exist in the user Id Please Send Again",
                 status=403,
                 success=False,
             )
@@ -210,7 +225,8 @@ async def verify_otp(data: verifyOtpInput, response: Response):
             #     datetime.now(timezone.utc),
             #     expires_at <= datetime.now(timezone.utc),
             # )
-            await responseUpdate(response, user[0], data)
+            async with db.tx() as tx:
+                await responseUpdate(response, user[0],data, tx)
 
             return UserApiResponse(
                 message="Login successfull", status=201, success=True
@@ -219,16 +235,18 @@ async def verify_otp(data: verifyOtpInput, response: Response):
 
 async def user_logout(data: User, response: Response):
 
+
     await db.query_raw(
         """
-                              update devices set refresh_token = null , 
+                              update devices set refresh_token = null , session_id = null,
                               logged_out_at = $1::timestamptz 
-                              where user_id = $2 and device_id = $3
+                              where user_id = $2 and device_id = $3 and session_id = $4::uuid
                               
                               """,
         datetime.now(timezone.utc),
         data["id"],
         data["device_id"],
+        data["session_id"]
     )
 
     response.delete_cookie("access_token")
@@ -245,13 +263,7 @@ async def refresh_token(req: Request, response: Response):
     print(token, "token in refresh")
     payload = tokenValidator(token, type="refresh")
 
-    exists = await db.query_raw(
-        """
-                                select * from devices where device_id = $1 and user_id = $2 
-                                """,
-        payload["device_id"],
-        payload["id"],
-    )
+    exists = await device_check(payload)
     print(exists, "existss dataaa", payload["device_id"], payload["id"])
     if len(exists) == 0:
         response.delete_cookie("access_token")
@@ -264,7 +276,7 @@ async def refresh_token(req: Request, response: Response):
         )
     # print(payload.user_id , "payload dataaaaaa")
     response.delete_cookie("access_token")
-    access_token, refresh_token = generate_token(payload, payload["device_id"])
+    access_token, refresh_token = generate_token(payload, payload["device_id"],payload["session_id"])
     response.set_cookie(
         key="access_token",
         value=access_token,
@@ -329,19 +341,20 @@ async def get_all_users_data(data: User):
     )
 
 
-async def create_profile_api(input: UserInput):
-    fname, lname, user_name, email, mobile, bio, profile_pic, cover_pic = (
+async def create_profile_api(input: UserInput,resp:Response, reg:Register):
+    fname, lname, user_name, mobile, bio, profile_pic, cover_pic = (
         input.fname,
         input.lname,
         input.user_name,
-        input.email,
         input.mobile,
         input.bio,
         input.profile_pic,
         input.cover_pic,
     )
+    
+    email=reg["email"]
 
-    if not fname or not lname or not user_name or not email or not mobile:
+    if not fname or not lname or not user_name or not email or not mobile or not email:
         raise AppError(message="Input Field Missing", status=404, success=False)
 
     exists = await db.query_raw(
@@ -366,7 +379,8 @@ async def create_profile_api(input: UserInput):
         otp = data["otp"]
         expires_at = data["expires_at"]
         # print(hashed_otp, otp, expires_at, "otp dataaaa", type(expires_at))
-        await db.query_raw(
+        async with db.tx() as tx:
+            await tx.query_raw(
             """
             insert into register (email,otp,expires_at,is_verified) values ($1 ,$2,$3::timestamptz,false)
                
@@ -380,11 +394,13 @@ async def create_profile_api(input: UserInput):
             status=201,
             success=True,
         )
+    
+    print(reg , "reg")
+    async with db.tx() as tx:
 
-    await asyncio.gather(
-        db.query_raw(
+        user =await tx.query_raw(
             """
-                                    insert into users (name,user_name,email,mobile,bio,profile_pic, cover_pic) values($1,$2,$3,$4,$5,$6,$7)
+          insert into users (name,user_name,email,mobile,bio,profile_pic, cover_pic) values($1,$2,$3,$4,$5,$6,$7)   RETURNING *
                                     """,
             f"{fname} {lname}",
             user_name,
@@ -393,16 +409,22 @@ async def create_profile_api(input: UserInput):
             bio,
             profile_pic,
             cover_pic,
-        ),
-        db.query_raw(
+        )
+        await tx.query_raw(
             """
             delete from register where email = $1
             
             """,
             email,
-        ),
-    )
-    return UserApiResponse(message="Profile Created Success Fully", status=201)
+        )
+    
+        arg = Register.model_validate(reg) 
+        await responseUpdate(resp, user[0], arg,tx)
+        
+    
+    
+    resp.delete_cookie("register_token")
+    return UserApiResponse(message="Profile Created SuccessFully", status=201)
 
 
 async def update_profile_api(input: UpdateUserInput, data):
@@ -432,7 +454,8 @@ async def update_profile_api(input: UpdateUserInput, data):
             update users set {set_clause} where id = ${user_id_placeholder} returning *
 
     """
-    await db.query_raw(query, *values)
+    async with db.tx() as tx:
+        await tx.query_raw(query, *values)
 
     return UserApiResponse(message="Successfully updated users", status=201)
 
@@ -483,7 +506,7 @@ async def block_user_api(input: blockUserInput, data: User):
                                 """,
         input.blocked_user_id,
     )
-
+ 
     if len(exists) == 0:
         raise AppError(
             message="User does not exist!, You cannot blok this user", status=404

@@ -1,8 +1,8 @@
 from fastapi import APIRouter, Depends
 
-from app.apis.chats import create_chat, get_chat_by_id
+from app.apis.chats import create_group, get_wallpaper, create_chat, get_chat_by_id,get_all_chats,get_all_members, get_emojis
 from app.middlewares.auth import is_chat_member, is_logged_in
-from app.utils.pydanticTypes.Chat.types import ChatApiResponse
+from app.utils.pydanticTypes.Chat.types import ChatApiResponse, create_group_input
 
 chat_router = APIRouter(dependencies=[Depends(is_logged_in)])
 
@@ -13,7 +13,32 @@ async def get_single_chat(
 ):
     return await get_chat_by_id(chat_id, next_cursor, data, limit=20)
 
+@chat_router.get("/get-all-chats" , response_model=ChatApiResponse)
+async def get_all_chatss(
+    data= Depends(is_logged_in)
+):
+    return await get_all_chats(data)
 
 @chat_router.post("/new-chat", response_model=ChatApiResponse)
 async def create_new_chat(member_id: int, data=Depends(is_logged_in)):
     return await create_chat(member_id, data)
+
+
+@chat_router.get("/get_chat_members",response_model=ChatApiResponse)
+async def get_chat_member(chat_id:int ,data=Depends(is_chat_member)):
+    return await get_all_members(chat_id)
+
+@chat_router.get("/get_emojis",response_model=ChatApiResponse)
+async def get_all_emojis():
+    return await get_emojis()
+
+@chat_router.get("/get-wallpaper",response_model=ChatApiResponse)
+async def get_wallpapers(data=Depends(is_logged_in)):
+    return await get_wallpaper(data)
+    
+
+@chat_router.post("/create-group",response_model=ChatApiResponse)
+async def create_new_group(input_props :create_group_input,data= Depends(is_logged_in)):
+    return await create_group(data,input_props.member_ids,
+        input_props.groupName,
+        input_props.profile_pic)

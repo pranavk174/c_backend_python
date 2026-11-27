@@ -1,6 +1,8 @@
 import bcrypt
 from datetime import datetime, timedelta, timezone
 import secrets
+
+from app.utils.pydanticTypes.User.types import verifyOtpInput
 from .Apierros import AppError
 import traceback
 import jwt
@@ -9,7 +11,7 @@ from jwt.exceptions import (
     InvalidSignatureError,
     InvalidTokenError,
 )
-
+from ..utils.database import db
 
 async def otp_generator():
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
@@ -103,16 +105,17 @@ refresh_secret = os.getenv("REFRESH_SECRET")
 jwt_algo = "HS256"
 
 
-def generate_token(user, device_id):
+def generate_token(user, device_id,session_id):
     refresh_expires_at = datetime.now(timezone.utc) + timedelta(days=7)
     access_expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
 
     print(user, "user")
     payload = {
-        "id": user["id"],
-        "profile_pic": user["profile_pic"],
+        "id": user["id"] ,
+        "profile_pic": user.get("profile_pic"),
         "email": user["email"],
         "device_id": device_id,
+        "session_id":str(session_id),
     }
 
     access_payload = {
@@ -134,7 +137,7 @@ def generate_token(user, device_id):
 def tokenValidator(token: str, type: str):
     try:
         secret = jwt_secret if type == "access" else refresh_secret
-        print(secret, "secret")
+     
         payload = jwt.decode(token, secret, algorithms=[jwt_algo])
         return payload
 
@@ -147,3 +150,38 @@ def tokenValidator(token: str, type: str):
     except InvalidSignatureError as err:
         print(err, "erririn jwt sign")
         raise Exception("Signature verification failed")
+
+def generate_register_token(email: str, args:verifyOtpInput):
+    email, otp, device_id, ip_address, location, device_name = (
+        args.email,
+        args.otp,
+        args.device_id,
+        args.ip_address,
+        args.location,
+        args.device_name,
+    )
+    payload = {
+    "email": email,
+    "otp": otp,
+    "device_id": device_id,
+    "ip_address": ip_address,
+    "location": location,
+    "device_name": device_name,
+    "type": "register",
+    "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
+    }
+    return jwt.encode(payload, jwt_secret, algorithm=jwt_algo)
+
+
+
+async def device_check(payload):
+     exists = await db.query_raw(
+            """
+                                    select * from devices where device_id = $1 and user_id = $2 and session_id = $3::uuid
+                                    """,
+            payload["device_id"],
+            payload["id"],
+            payload["session_id"]
+            
+        )
+     return exists

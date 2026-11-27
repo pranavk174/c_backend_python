@@ -1,6 +1,6 @@
 from enum import Enum
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import Annotated, Literal, Optional
 
 from app.utils.Apiresponses import ApiResponse
 
@@ -40,6 +40,7 @@ class Emoji(BaseModel):
 
 class Emojis(BaseModel):
     items: List[Emoji]
+    type: Literal["emojis"]
 
 
 class Reaction(BaseModel):
@@ -76,36 +77,52 @@ class SingleChat(BaseModel):
     items: Optional[List[Chat]] = None
     has_more: bool 
     next_cursor: Optional[int] = None
+    type: Literal["single_chat"]
 
 
 
 class AllChats(BaseModel):
+    type: Literal["all_chats"]
     items: Optional[List[Chats]] = None
 
 
 class Wallpaper(BaseModel):
-    url: str
+    url: Optional[ str ] = None
+    type: Literal["wallpaper"]
 
 
 class NewChat(BaseModel):
     chat_id: int
+    type: Literal["new_chat"]
 
 
 class Member(BaseModel):
     member_id: int
     role: str
+    
 
 
 class Members(BaseModel):
+    type: Literal["members"]
     items: List[Member]
 
-ChatResponse = Union[
-    SingleChat,
-    AllChats,
-    Emojis,
-    Wallpaper,
-    NewChat,
-    Members,
+
+class create_group_input(BaseModel):
+    groupName:str
+    profile_pic: Optional[str] = None
+    member_ids: List[int]
+    
+    
+ChatResponse = Annotated[
+    Union[
+        SingleChat,
+        AllChats,
+        Emojis,
+        Wallpaper,
+        NewChat,
+        Members,
+    ],
+    Field(discriminator="type")
 ]
 
 class ChatApiResponse(ApiResponse):

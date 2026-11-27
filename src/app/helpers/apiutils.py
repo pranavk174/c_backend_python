@@ -1,5 +1,7 @@
-from fastapi import Response
+from typing import List, Literal, Optional, Union
 
+from fastapi import Response
+import uuid
 from app.utils.pydanticTypes.User.types import verifyOtpInput
 from ..utils.database import db
 from ..utils.Apiresponses import User
@@ -8,21 +10,24 @@ from ..utils.utils import generate_token
 from datetime import datetime, timedelta, timezone
 
 
-async def responseUpdate(response: Response, user: User, args: verifyOtpInput):
-    access_token, refresh_token = generate_token(user, args.device_id)
+async def responseUpdate(response: Response, user: User, args: verifyOtpInput,tx):
+    session_id =  str(uuid.uuid4())
+    access_token, refresh_token = generate_token(user, args.device_id,session_id)
 
-    email, otp, device_id, ip_address, location, device_name = (
+    print( type(session_id) , "session id" ,args)
+    email, device_id, ip_address, location, device_name = (
         args.email,
-        args.otp,
         args.device_id,
         args.ip_address,
         args.location,
         args.device_name,
     )
-    await db.query_raw(
+    
+   
+    await tx.query_raw(
         """
                         
-                       insert into devices (device_id,ip_address,location,device_name,expires_at,last_login,user_id,refresh_token,logged_out_at) values($1,$2,$3,$4,$5::timestamptz,$6::timestamptz,$7,$8,NULL)
+                       insert into devices (device_id,ip_address,location,device_name,expires_at,last_login,user_id,refresh_token,logged_out_at,session_id) values($1,$2,$3,$4,$5::timestamptz,$6::timestamptz,$7,$8,NULL,$9::uuid)
                        on conflict(user_id,device_id)
                        do update set
                                  expires_at = EXCLUDED.expires_at,
@@ -41,8 +46,10 @@ async def responseUpdate(response: Response, user: User, args: verifyOtpInput):
         datetime.now(timezone.utc),
         user["id"],
         refresh_token,
+        session_id
+       
     )
-    await db.query_raw(
+    await tx.query_raw(
         """
                                                
                     delete  from otp where email = $1 
@@ -70,6 +77,60 @@ async def responseUpdate(response: Response, user: User, args: verifyOtpInput):
     response.set_cookie(key="theme", value=user["theme"])
 
 
+async def create_chat_by_type(payload:User ,tx,reciever_id: Union[list[int], int] = [] ,chat_type: Optional[Literal["private", "group"]] = None ):
+
+    if chat_type == "group" and isinstance(reciever_id, list):
+        created = await tx.query_raw("""
+                               
+                           insert into chat (chat_type) values('group') returning id
+                               
+                               """)
+        members = [
+            (created[0]["id"], member_id, "member")
+            for member_id in reciever_id
+            ]
+
+        members.append(
+            (created[0]["id"], payload["id"], "admin")
+        )
+
+        if members:
+            placeholders = ", ".join(
+                f"(${i * 3 + 1}, ${i * 3 + 2}, ${i * 3 + 3}::roles_enum)"
+                for i in range(len(members))
+            )
+
+            params = [
+                value
+                for member in members
+                for value in member
+            ]
+
+            query = f"""
+                INSERT INTO chat_member (chat_id, member_id, role)
+                VALUES {placeholders}
+            """
+
+            await tx.execute_raw(query, *params)
+            return created
+    elif chat_type == "private" and isinstance(reciever_id, int) :
+        
+        data = await tx.query_raw("""
+                                  
+                                  insert into chat (chat_type) values($1) returning id;
+                                  
+                                  """,chat_type)
+        await tx.query_raw("""
+                           
+                           insert into chat_member (member_id , chat_id) values($1,$2)
+                           
+                           """, reciever_id , data[0]["id"]  )
+        return data
+    
+    else:
+        raise AppError(message="Invalid chat Type or member data")
+        
+        
 def accountStatus(user):
     if user["account_status"] == "deleted" or user["account_status"] == "suspended":
         raise AppError(

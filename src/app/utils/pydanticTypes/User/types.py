@@ -58,6 +58,15 @@ class UserInput(Email):
     mobile: str
     profile_pic: str | None = None
     cover_pic: str | None = None
+    
+class Register(Email):
+    email:str
+    device_id:str
+    type:str
+    exp:int
+    ip_address: str
+    location: str
+    device_name: str
 
 
 class theme(str, Enum):

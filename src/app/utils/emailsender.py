@@ -8,7 +8,7 @@ load_dotenv()
 
 async def send_mail( to_email:str,subject:str,body:str):
     message = EmailMessage()
-
+ 
     message["From"] = os.getenv('SMTP_USER')
     message['To'] = to_email
     message["Subject"] = subject

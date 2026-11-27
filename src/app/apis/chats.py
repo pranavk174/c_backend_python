@@ -1,7 +1,13 @@
+from http.client import HTTPException
+from typing import List, Optional
+
+from app.helpers.apiutils import create_chat_by_type
 from app.utils.Apierros import AppError
 from app.utils.database import db
 from app.utils.pydanticTypes.Chat.types import ChatApiResponse
-
+import asyncio
+from datetime import datetime
+from app.utils.pydanticTypes.User.types import User
 
 async def get_chat_by_id(chat_id: int, cursor: int, data, limit):
 
@@ -173,6 +179,7 @@ async def get_chat_by_id(chat_id: int, cursor: int, data, limit):
             "items": formatted_chat,
             "next_cursor": next_cursor,
             "has_more": len(chats) == limit,
+            "type": "single_chat",
         },
     )
 
@@ -212,14 +219,15 @@ async def create_chat(member_id: int, data):
     )
     if len(exists) >= 1:
         raise AppError(
-            message="Chat ALready Exixts with this user", status=400, success=False
+            message="Chat ALready Exists with this user", status=400, success=False
         )
-    new_chat = await db.query_raw("""
+    async with db.tx() as tx:
+        new_chat = await tx.query_raw("""
                                   
                                   insert into chat (chat_type) values('private') returning *
                                   """)
 
-    members = await db.chat_member.create_many(
+        members = await tx.chat_member.create_many(
         data=[
             {
                 "member_id": member_id,
@@ -232,3 +240,366 @@ async def create_chat(member_id: int, data):
     return ChatApiResponse(
         message="Successfully Created New chat", status=201, success=True
     )
+
+
+async def get_all_chats(data:User):
+    
+      chats,groups = await asyncio.gather(
+    
+         db.query_raw( """
+
+        SELECT DISTINCT ON (c.id)
+
+            c.id AS chat_id,
+            c.chat_type,
+
+            u.id AS user_id,
+            u.name,
+
+            CASE 
+                WHEN active_block.user_id = $1
+                THEN true
+
+                ELSE false::boolean
+            END as blocked,
+        
+        
+            CASE 
+                WHEN active_block.blocked_user_id = $1
+                THEN 'https://cdn.pixabay.com/photo/2023/02/18/11/00/icon-7797704_640.png'
+
+                ELSE u.profile_pic
+            END as profile_pic,
+
+            CASE 
+                WHEN active_block.blocked_user_id = $1
+                THEN ''
+
+                ELSE u.bio
+            END as bio,
+
+            u.email as email,
+            u.mobile as mobile,
+
+            m.id AS last_message_id,
+
+
+        unread.unread_count ,
+
+            CASE 
+                WHEN m.content IS NULL 
+                THEN a.file_type::text
+
+                ELSE m.content
+            END AS last_message,
+
+            m.created_at AS last_message_at
+
+        FROM chat c
+
+        JOIN chat_member cm
+        ON cm.chat_id = c.id
+
+        JOIN users u
+        ON u.id = cm.member_id
+
+        LEFT JOIN LATERAL (
+
+            SELECT *
+            FROM block b
+
+            WHERE
+            (
+                (
+                    b.user_id = $1
+                    AND b.blocked_user_id = u.id
+                )
+
+                OR
+
+                (
+                    b.user_id = u.id
+                    AND b.blocked_user_id = $1
+                )
+            )
+
+            AND b.unblocked_at IS NULL
+
+            ORDER BY b.blocked_at DESC
+
+            LIMIT 1
+
+        ) active_block ON true
+
+
+
+        LEFT JOIN LATERAL (
+
+            SELECT COUNT(*)::int AS unread_count
+
+            FROM message msg
+
+            WHERE msg.chat_id = c.id
+            AND msg.sender_id <> $1
+            AND msg.is_deleted = false
+
+            AND NOT EXISTS (
+                SELECT 1
+                FROM seen_message sm
+                WHERE sm.message_id = msg.id 
+                    AND sm.user_id = $1
+            )
+
+        ) unread ON true
+
+        LEFT JOIN LATERAL (
+
+            SELECT *
+
+            FROM message message
+
+            WHERE 
+                message.chat_id = c.id 
+                AND message.is_deleted = false
+
+                AND NOT EXISTS (
+
+                    SELECT 1
+
+                    FROM block b
+
+                    WHERE
+                    (
+            
+                        (
+                            b.user_id = $1
+                            AND b.blocked_user_id = message.sender_id
+                        )
+
+                        OR
+
+                        (
+                            b.user_id = message.sender_id
+                            AND b.blocked_user_id = $1
+                        )
+                    )
+
+                    AND message.created_at >= b.blocked_at
+
+                    AND (
+                        b.unblocked_at IS NULL
+                        OR
+                        message.created_at <= b.unblocked_at
+                    )
+                )
+
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM message_delete_for_me md
+                    WHERE md.message_id = message.id
+                    AND md.user_id = $1
+                )
+
+            ORDER BY message.created_at DESC
+
+            LIMIT 1
+
+        ) m ON true
+
+
+
+
+
+        LEFT JOIN attachment a
+        ON a.message_id = m.id
+        AND m.content IS NULL
+
+        WHERE c.id IN (
+            SELECT chat_id
+            FROM chat_member
+            WHERE member_id = $1
+
+        )
+
+        AND u.id != $1
+        and c.chat_type <> 'group'
+
+        ORDER BY c.id, m.created_at DESC NULLS LAST;
+
+        """ , data["id"]),
+
+        db.query_raw(
+        """
+            
+        SELECT
+            g.name,
+            g.chat_id,
+            g.created_by_id,
+
+            c.chat_type,
+            CASE
+                WHEN g.profile_pic IS NULL
+                THEN 'https://cdn.pixabay.com/photo/2023/02/18/11/00/icon-7797704_640.png'
+                ELSE g.profile_pic
+            END AS profile_pic,
+
+            unread.unread_count,
+
+            m.id AS last_message_id,
+
+            CASE
+                WHEN m.content IS NULL
+                THEN a.file_type::text
+                ELSE m.content
+            END AS last_message,
+
+
+            
+
+            m.created_at AS last_message_at
+
+        FROM groups g
+
+        JOIN chat_member my_membership
+        ON my_membership.chat_id = g.chat_id
+        AND my_membership.member_id = $1
+
+        JOIN chat c
+        ON c.id = g.chat_id
+
+
+
+
+        LEFT JOIN LATERAL (
+            SELECT *
+            FROM message m
+            WHERE m.chat_id = g.chat_id
+            AND m.is_deleted = false
+            ORDER BY m.created_at DESC
+            LIMIT 1
+        ) m ON true
+
+        LEFT JOIN attachment a
+        ON a.message_id = m.id
+        AND m.content IS NULL
+
+        LEFT JOIN LATERAL (
+            SELECT COUNT(*)::int AS unread_count
+            FROM message msg
+            WHERE msg.chat_id = g.chat_id
+            AND msg.sender_id <> $1
+            AND msg.is_deleted = false
+            AND NOT EXISTS (
+                SELECT 1
+                FROM seen_message sm
+                WHERE sm.message_id = msg.id
+                    AND sm.user_id = $1
+            )
+        ) unread ON true
+
+        ORDER BY m.created_at DESC NULLS LAST;
+        """,data["id"]
+  ))
+
+      return ChatApiResponse(
+              message="Successfully Retrieved Chat",
+              status=200,
+              data={
+                    "type": "all_chats",
+                    "items" : sorted(
+                        [*chats, *groups],
+                        key=lambda x: (
+                            x["last_message_at"] is None,
+                            datetime.fromisoformat(str(x["last_message_at"]))
+                            if x["last_message_at"] is not None
+                            else datetime.min
+                        ),
+                        reverse=True
+                    ),
+              },
+          )
+      
+
+async def get_all_members(chat_id:int):
+    if not chat_id:
+        raise  AppError(message="Chat id is missing", status=400, success=False)
+    
+    members = await db.query_raw("""
+                                 
+                           SELECT member_id,role
+    FROM chat_member
+    WHERE chat_id = $1
+      AND left_at IS NULL and role is not NULL
+    GROUP BY member_id,role
+                           
+                           
+                                 
+                                 """,chat_id)
+    print(members, "memberssss")
+    return ChatApiResponse(
+        message="Successfully Retrieved Members",
+        status=200,
+        data={
+            "items": members,
+              "type": "members",
+        },
+    )
+
+
+
+async def get_emojis():
+    data = await db.query_raw("""
+                              
+                              select react_id , emoji from reaction
+                              
+                              """)
+    return ChatApiResponse(
+        
+         message="Successfully Retrieved Members",
+                status=200,
+                data={
+                    "items": data,
+                      "type": "emojis",
+                },
+    )
+
+
+async def get_wallpaper(data):
+    
+    wallpaper = await db.query_raw("""
+                                   
+                                   select url from wallpapers where user_id = $1
+                                   
+                                   """,data["id"])
+    print(wallpaper , "wallpaper")
+    return ChatApiResponse(
+        status=200,
+        message="Successfully got the Wallpaper",
+        data = {
+            "url":wallpaper[0].get("url") if wallpaper else None,
+            "type":"wallpaper"
+        }
+        
+        
+    )
+    
+ 
+ 
+async def create_group(payload:User ,member_ids:List[int],groupName:str,profile_pic:Optional[str] = None):
+    
+    if len(member_ids) <= 0:
+        raise AppError(message="Memebrs are missings" , status=400 ,success=False )
+    
+    
+    async with db.tx() as tx:
+       created = await create_chat_by_type(payload,tx,member_ids,"group")
+       chat_id = created[0]["id"]
+       await tx.query_raw("""
+                          
+                          insert into groups (name,chat_id,profile_pic,created_by_id) values($1,$2,$3,$4)
+                          """, groupName,chat_id,profile_pic,payload["id"])
+      
+       
+    return ChatApiResponse(message="created Group Successfully", success=True,status=201)
+
+      
