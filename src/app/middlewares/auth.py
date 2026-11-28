@@ -59,7 +59,7 @@ async def is_chat_member(chat_id:int,data = Depends(is_logged_in)):
                     select * from chat_member where member_id = $1 and chat_id = $2
 """, data['id'],chat_id )
 
-     if(len(is_member) == 0):
+     if(len(is_member) <= 0):
          raise AppError(
                       message = "You Are not member of this chat",status=400,success= False
                   )

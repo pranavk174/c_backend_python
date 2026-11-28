@@ -1,8 +1,10 @@
+from typing import List, Optional
+
 from fastapi import APIRouter, Depends
 
-from app.apis.chats import create_group, get_wallpaper, create_chat, get_chat_by_id,get_all_chats,get_all_members, get_emojis
+from app.apis.chats import create_group, edit_message, get_wallpaper, create_chat, get_chat_by_id,get_all_chats,get_all_members, get_emojis, send_message
 from app.middlewares.auth import is_chat_member, is_logged_in
-from app.utils.pydanticTypes.Chat.types import ChatApiResponse, create_group_input
+from app.utils.pydanticTypes.Chat.types import ChatApiResponse, Media, create_group_input
 
 chat_router = APIRouter(dependencies=[Depends(is_logged_in)])
 
@@ -25,7 +27,7 @@ async def create_new_chat(member_id: int, data=Depends(is_logged_in)):
 
 
 @chat_router.get("/get_chat_members",response_model=ChatApiResponse)
-async def get_chat_member(chat_id:int ,data=Depends(is_chat_member)):
+async def get_chat_member(chat_id:int , data=Depends(is_logged_in), is_member=Depends(is_chat_member)):
     return await get_all_members(chat_id)
 
 @chat_router.get("/get_emojis",response_model=ChatApiResponse)
@@ -42,3 +44,12 @@ async def create_new_group(input_props :create_group_input,data= Depends(is_logg
     return await create_group(data,input_props.member_ids,
         input_props.groupName,
         input_props.profile_pic)
+
+
+@chat_router.post("/send-message",response_model=ChatApiResponse)
+async def send_new_message(chat_ids:Optional[list[int]] = None,reciever_ids:Optional[list[int]] = None , media: Optional[list[Media]] = None ,content:Optional[str] = None, payload = Depends(is_logged_in)):
+    return await send_message(payload,chat_ids,reciever_ids,content,media)
+    
+@chat_router.put("/edit-message",response_model=ChatApiResponse)
+async def edit_message_api(message_id:int , content:str , data=Depends(is_logged_in)):
+    return await edit_message(data,message_id,content)

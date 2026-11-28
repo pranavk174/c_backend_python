@@ -1,12 +1,12 @@
-from http.client import HTTPException
 from typing import List, Optional
-
-from app.helpers.apiutils import create_chat_by_type
+import asyncio
+from datetime import datetime , timezone
+from app.helpers.apiutils import check_chat_exists, check_user_existense, create_chat_by_type, filtered_recievers
+from app.middlewares.auth import is_chat_member
 from app.utils.Apierros import AppError
 from app.utils.database import db
-from app.utils.pydanticTypes.Chat.types import ChatApiResponse
-import asyncio
-from datetime import datetime
+from app.utils.pydanticTypes.Chat.types import ChatApiResponse, Media
+
 from app.utils.pydanticTypes.User.types import User
 
 async def get_chat_by_id(chat_id: int, cursor: int, data:User, limit:int)-> ChatApiResponse:
@@ -184,7 +184,7 @@ async def get_chat_by_id(chat_id: int, cursor: int, data:User, limit:int)-> Chat
     )
 
 
-async def create_chat(member_id: int, data)-> ChatApiResponse:
+async def create_chat(member_id: int, data:User)-> ChatApiResponse:
     if not member_id:
         raise AppError(message="Member id is missing", status=400, success=False)
 
@@ -564,7 +564,7 @@ async def get_emojis()-> ChatApiResponse:
     )
 
 
-async def get_wallpaper(data)-> ChatApiResponse:
+async def get_wallpaper(data:User)-> ChatApiResponse:
     
     wallpaper = await db.query_raw("""
                                    
@@ -578,13 +578,8 @@ async def get_wallpaper(data)-> ChatApiResponse:
         data = {
             "url":wallpaper[0].get("url") if wallpaper else None,
             "type":"wallpaper"
-        }
-        
-        
+        }  
     )
-    
- 
- 
 async def create_group(payload:User ,member_ids:List[int],groupName:str,profile_pic:Optional[str] = None)-> ChatApiResponse:
     
     if len(member_ids) <= 0:
@@ -602,4 +597,114 @@ async def create_group(payload:User ,member_ids:List[int],groupName:str,profile_
        
     return ChatApiResponse(message="created Group Successfully", success=True,status=201)
 
+
+async def send_message(payload:User , chat_ids:Optional[List[int]] = None,reciever_ids:Optional[List[int]] = None,content:Optional[str] = None,media:Optional[List[Media]] = None)-> ChatApiResponse:
+    if (not content and not media) or (chat_ids and len(chat_ids) <1 and reciever_ids and len(reciever_ids) < 1):
+        raise AppError(message="Data is missing",status=400,success=False )
+    
+    
+    if (reciever_ids and len(reciever_ids) > 1) or chat_ids and len(chat_ids) > 1:
+        raise AppError(message="you can send message only to single person at one time")
+  
+    
+    
+    chat_id =  chat_ids[0] if chat_ids else None
+    async with db.tx() as tx:
+            # filtered_reciever_ids = await filtered_recievers(chat_ids ,reciever_ids,payload["id"])
+            if not chat_id:
+                reciever_id = int(reciever_ids[0])
+                recievers = await check_user_existense(reciever_ids)
+                
+                
+                exists = await check_chat_exists(reciever_ids,payload["id"])
+                
+                
+                if len(exists) <= 0:
+                        
+                        chat_id = await create_chat_by_type(payload,tx,reciever_ids[0],"private")
+                else:
+                        chat_id = exists[0]["chat_id"]
+                        
+            
+            await is_chat_member(chat_ids[0],payload)
+            
+            add_message = await tx.query_raw("""
+                                                    
+                                            insert into message (content,sender_id ,created_at ,chat_id )  values($1,$2,$3::timestamptz,$4) returning *
+                                                    
+                                            """,content,payload["id"],datetime.now(timezone.utc),chat_id)
+            if media and len(media) >= 1:
+                values = []
+                params = []
+                
+                for m in media:
+                    values.append(
+                        f"(${len(params)+1}, ${len(params)+2}, ${len(params)+3}::file_type_enum, ${len(params)+4}, ${len(params)+5})"
+                    )
+                    
+                    params.extend([
+                        add_message[0]["id"],
+                    m.url,
+            m.file_type.value.lower(),
+            m.file_name,
+            m.file_size
+
+                    ])
+                await tx.execute_raw(
+                    
+                    f"""
+            INSERT INTO attachment
+            (message_id, url, file_type, file_name, file_size)
+            VALUES {', '.join(values)}
+            """,
+            *params
+                    
+                )
+            
+    return ChatApiResponse(message="Sent Message Successfully",status=201,success=True)
+            
+
+async def edit_message(payload:User , message_id :int,content)->ChatApiResponse:
+    if not message_id or not content:
+        raise AppError("data is Missing")    
+    
+    
+    async with db.tx() as tx:
+        
+        message_exists = await tx.query_raw("""
+                                            
+                                            select id,chat_id , sender_id from message where id = $1 and is_deleted is false 
+                                            
+                                            """,message_id)
+        
+        if len(message_exists) <= 0:
+            raise AppError(message="This Message does not exists")
+        
+        await is_chat_member(message_exists[0]["chat_id"],payload)
+        
+        if message_exists[0]["sender_id"] != payload["id"]:
+            raise AppError(message="You cant edit this message because you are not the sender of this message")
+        
+        edit = await tx.query_raw("""
+                                  
+                                  insert into edit_message (message_id ,content ,old_content)  values($1,$2,$3)
+                                  
+                                  """, message_exists[0]["id"] ,content, message_exists[0]["content"]   )
+        
+        mark_edit = await tx.query_raw("""
+                                       
+                                       update message set content = $1 and is_edited = true where id = $2
+                                       
+                                       """ ,content ,message_exists[0]["id"] )
+    
+    return ChatApiResponse(message="Successsfully Edited the message",status=201)
+        
+        
+        
+        
+                
+        
+        
+    
+    
       

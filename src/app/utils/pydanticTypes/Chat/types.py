@@ -1,7 +1,6 @@
 from enum import Enum
 from pydantic import BaseModel, Field
 from typing import Annotated, Literal, Optional
-
 from app.utils.Apiresponses import ApiResponse
 
 
@@ -111,6 +110,50 @@ class create_group_input(BaseModel):
     groupName:str
     profile_pic: Optional[str] = None
     member_ids: List[int]
+    
+
+
+
+
+
+class FileType(str, Enum):
+    IMAGE = "IMAGE"
+    VIDEO = "VIDEO"
+    AUDIO = "AUDIO"
+    DOCUMENT = "DOCUMENT"
+
+
+class DeleteType(str, Enum):
+    # Apne GraphQL enum ke actual values yahan add karna
+    FOR_ME = "FOR_ME"
+    FOR_EVERYONE = "FOR_EVERYONE"
+
+
+class Media(BaseModel):
+    url: str
+    file_name: str
+    file_type: FileType
+    file_size: str
+
+
+class ChatInput(BaseModel):
+    reciever_ids: Optional[list[int]] = None
+    chat_ids: Optional[list[int]] = None
+    message_ids: Optional[list[int]] = None
+    delete_type: Optional[DeleteType] = None
+    cursor: Optional[int] = None
+    hasMore: Optional[bool] = None
+    limit: Optional[int] = None
+    content: Optional[str] = None
+    reaction_id: Optional[int] = None
+    media: Optional[list[Media]] = None
+
+
+class NewGroupInput(BaseModel):
+    groupName: str
+    profile_pic: Optional[str] = None
+    member_ids: list[int]
+    cover_pic: Optional[str] = None
     
     
 ChatResponse = Annotated[

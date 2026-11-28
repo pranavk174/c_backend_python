@@ -12,7 +12,7 @@ is_dev = os.getenv("DEV_ENV") == "development"
 
 class AppError(Exception):
     def __init__(
-        self, message: str, status: int, error: str | None = None, success: bool = False
+        self, message: str, status: int = 400, error: str | None = None, success: bool = False
     ):
         self.message = message
         self.status = status

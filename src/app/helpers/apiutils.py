@@ -1,10 +1,11 @@
-from typing import Literal, Optional, Union
+import json
+from typing import List, Literal, Optional, Union
 from datetime import datetime, timedelta, timezone
 import uuid
 from fastapi import Response
 
 from app.utils.pydanticTypes.User.types import verifyOtpInput
-# from app.utils.database import db
+from app.utils.database import db
 from app.utils.Apiresponses import User
 from app.utils.Apierros import AppError
 from app.utils.utils import generate_token
@@ -138,3 +139,55 @@ def accountStatus(user):
             status=403,
             success=False,
         )
+
+
+async def check_user_existense(reciever_ids:List[int]):
+    if len(reciever_ids) <=0 :
+        raise AppError("user id is missing")
+    
+    data = await db.query_raw("""
+                       
+                       select * from users where id = ANY($1) and account_status = $2::account_status
+                       
+                       """,reciever_ids,"active")
+    
+    if len(data) != len(reciever_ids):
+        raise AppError("Some of users does not exists or have been deleted")
+    
+    return data
+
+async def check_chat_exists(reciever_ids, sender_id):
+    if len(reciever_ids) <= 0 or not sender_id:
+        raise AppError(message="Data is missing")
+    
+    member_ids = sorted(set([sender_id, *reciever_ids]))
+
+    exists = await db.query_raw("""
+        SELECT chat_id, member_id
+        FROM chat_member
+        WHERE chat_id IN (
+            SELECT chat_id
+            FROM chat_member
+            GROUP BY chat_id
+            HAVING ARRAY_AGG(DISTINCT member_id ORDER BY member_id)
+                = ARRAY(SELECT jsonb_array_elements_text($1::jsonb)::int)
+        )
+        ORDER BY chat_id, member_id
+    """, json.dumps(member_ids))
+    
+    return exists
+
+
+async def filtered_recievers(chat_ids:List[int],reciever_ids:List[int],sender_id:int):
+    if len(chat_ids) <=0 or len(reciever_ids) <=0 :
+        raise AppError("Data is missing")
+    
+    exists = await check_chat_exists(reciever_ids,sender_id)
+    
+    filtered = [r for r in reciever_ids if r in [u["member_id"] for u in exists]]
+    
+    print(filtered , "filtered recieverssss")
+    
+    return filtered
+    
+    
