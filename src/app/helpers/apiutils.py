@@ -3,6 +3,7 @@ from typing import List, Literal, Optional, Union
 from datetime import datetime, timedelta, timezone
 import uuid
 from fastapi import Response
+from prisma import Prisma
 
 from app.utils.pydanticTypes.User.types import verifyOtpInput
 from app.utils.database import db
@@ -11,7 +12,7 @@ from app.utils.Apierros import AppError
 from app.utils.utils import generate_token
 
 
-async def responseUpdate(response: Response, user: User, args: verifyOtpInput,tx):
+async def responseUpdate(response: Response, user: User, args: verifyOtpInput,tx:Prisma):
     session_id =  str(uuid.uuid4())
     access_token, refresh_token = generate_token(user, args.device_id,session_id)
 
@@ -78,7 +79,7 @@ async def responseUpdate(response: Response, user: User, args: verifyOtpInput,tx
     response.set_cookie(key="theme", value=user["theme"])
 
 
-async def create_chat_by_type(payload:User ,tx,reciever_id: Union[list[int], int] = [] ,chat_type: Optional[Literal["private", "group"]] = None ):
+async def create_chat_by_type(payload:User ,tx:Prisma,reciever_id: Union[list[int], int] = [] ,chat_type: Optional[Literal["private", "group"]] = None ):
 
     if chat_type == "group" and isinstance(reciever_id, list):
         created = await tx.query_raw("""
@@ -115,11 +116,8 @@ async def create_chat_by_type(payload:User ,tx,reciever_id: Union[list[int], int
             await tx.execute_raw(query, *params)
             return created
     elif chat_type == "private" and isinstance(reciever_id, int) :
-        
         data = await tx.query_raw("""
-                                  
                                   insert into chat (chat_type) values($1) returning id;
-                                  
                                   """,chat_type)
         await tx.query_raw("""
                            
@@ -141,7 +139,7 @@ def accountStatus(user):
         )
 
 
-async def check_user_existense(reciever_ids:List[int]):
+async def check_user_existense(reciever_ids:List[int],db:Prisma):
     if len(reciever_ids) <=0 :
         raise AppError("user id is missing")
     
@@ -156,7 +154,7 @@ async def check_user_existense(reciever_ids:List[int]):
     
     return data
 
-async def check_chat_exists(reciever_ids, sender_id):
+async def check_chat_exists(reciever_ids, sender_id,db:Prisma):
     if len(reciever_ids) <= 0 or not sender_id:
         raise AppError(message="Data is missing")
     
@@ -178,11 +176,11 @@ async def check_chat_exists(reciever_ids, sender_id):
     return exists
 
 
-async def filtered_recievers(chat_ids:List[int],reciever_ids:List[int],sender_id:int):
+async def filtered_recievers(chat_ids:List[int],reciever_ids:List[int],sender_id:int,db:Prisma):
     if len(chat_ids) <=0 or len(reciever_ids) <=0 :
         raise AppError("Data is missing")
     
-    exists = await check_chat_exists(reciever_ids,sender_id)
+    exists = await check_chat_exists(reciever_ids,sender_id,db)
     
     filtered = [r for r in reciever_ids if r in [u["member_id"] for u in exists]]
     

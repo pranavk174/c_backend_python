@@ -1,6 +1,6 @@
 from typing import List, Optional
 import asyncio
-from datetime import datetime , timezone
+from datetime import datetime, timedelta , timezone
 from app.helpers.apiutils import check_chat_exists, check_user_existense, create_chat_by_type, filtered_recievers
 from app.middlewares.auth import is_chat_member
 from app.utils.Apierros import AppError
@@ -611,12 +611,12 @@ async def send_message(payload:User , chat_ids:Optional[List[int]] = None,reciev
     chat_id =  chat_ids[0] if chat_ids else None
     async with db.tx() as tx:
             # filtered_reciever_ids = await filtered_recievers(chat_ids ,reciever_ids,payload["id"])
-            if not chat_id:
-                reciever_id = int(reciever_ids[0])
-                recievers = await check_user_existense(reciever_ids)
+            if not chat_ids or len(chat_ids) <=0:
+        
+                await check_user_existense(reciever_ids,tx) 
                 
                 
-                exists = await check_chat_exists(reciever_ids,payload["id"])
+                exists = await check_chat_exists(reciever_ids,payload["id"],tx)
                 
                 
                 if len(exists) <= 0:
@@ -673,7 +673,7 @@ async def edit_message(payload:User , message_id :int,content)->ChatApiResponse:
         
         message_exists = await tx.query_raw("""
                                             
-                                            select id,chat_id , sender_id from message where id = $1 and is_deleted is false 
+                                            select id,chat_id , sender_id,content from message where id = $1 AND is_deleted = false 
                                             
                                             """,message_id)
         
@@ -681,7 +681,7 @@ async def edit_message(payload:User , message_id :int,content)->ChatApiResponse:
             raise AppError(message="This Message does not exists")
         
         await is_chat_member(message_exists[0]["chat_id"],payload)
-        
+        print(payload , "payload....",message_exists)
         if message_exists[0]["sender_id"] != payload["id"]:
             raise AppError(message="You cant edit this message because you are not the sender of this message")
         
@@ -693,7 +693,7 @@ async def edit_message(payload:User , message_id :int,content)->ChatApiResponse:
         
         mark_edit = await tx.query_raw("""
                                        
-                                       update message set content = $1 and is_edited = true where id = $2
+                                       update message set content = $1 , is_edited = true where id = $2
                                        
                                        """ ,content ,message_exists[0]["id"] )
     
