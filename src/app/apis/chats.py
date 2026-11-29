@@ -1,11 +1,11 @@
 from typing import List, Optional
 import asyncio
 from datetime import datetime, timedelta , timezone
-from app.helpers.apiutils import check_chat_exists, check_user_existense, create_chat_by_type, filtered_recievers
+from app.helpers.apiutils import check_chat_exists, check_multiple_message_existance, check_single_message_existance, check_user_existense, create_chat_by_type, filtered_recievers, is_exists_in_delete_for_me, is_my_message
 from app.middlewares.auth import is_chat_member
 from app.utils.Apierros import AppError
 from app.utils.database import db
-from app.utils.pydanticTypes.Chat.types import ChatApiResponse, Media
+from app.utils.pydanticTypes.Chat.types import ChatApiResponse, DeleteType, Media
 
 from app.utils.pydanticTypes.User.types import User
 
@@ -699,7 +699,95 @@ async def edit_message(payload:User , message_id :int,content)->ChatApiResponse:
     
     return ChatApiResponse(message="Successsfully Edited the message",status=201)
         
+
+async def delete_message(payload:User,message_ids:List[int],delete_type:DeleteType):
+    
+    if len(message_ids) <=0 or not delete_type:
+        raise AppError("Data is Missing")
+    
+    
+    result = await check_multiple_message_existance(message_ids,db)
+    
+    await is_chat_member(result[0]["chat_id"],payload)
+    
+    if delete_type == "FOR_EVERYONE":
+        is_my_message(result,result[0]["chat_id"],payload)
         
+    
+        
+        async with db.tx() as tx:
+            await is_exists_in_delete_for_me(message_ids,payload["id"],db)
+            await tx.query_raw("""
+                                         
+                                         update message set is_deleted = true 
+                                         where id = ANY($1) and sender_id = $2
+                                         
+                                         """ ,message_ids , payload["id"])
+            
+    elif delete_type == "FOR_ME":
+        async with db.tx() as tx:
+            
+            values = [
+                (message_id, payload["id"])
+                for message_id in message_ids
+                    ]
+
+            placeholders = ", ".join(
+                [f"(${i * 2 + 1}, ${i * 2 + 2})" for i in range(len(values))]
+            )
+
+            params = [
+                value
+                for pair in values
+                for value in pair
+            ]
+
+            await tx.execute_raw(
+                f"""
+                INSERT INTO message_delete_for_me
+                    (message_id, user_id)
+                VALUES {placeholders}
+                ON CONFLICT (message_id, user_id)
+                DO NOTHING
+                """,
+                *params
+            )
+            
+    else :
+        raise AppError(message="Invalid Delete operation")
+    
+    return ChatApiResponse(message="Sucessfully deleted Message",status=201,success=True)
+    
+async def reply_message(payload:User,message_id:int,content:str,media:Media):
+    if not message_id or not content:
+        raise AppError(message="Data is missing")
+    
+    exists = await check_single_message_existance(message_id,db)
+    
+    
+    is_member = await is_chat_member(exists[0]["chat_id"],payload)
+    
+    is_deleted_for_me = await is_exists_in_delete_for_me([message_id],payload["id"],db)
+    
+    
+    async with db.tx() as tx:
+        reply = await tx.query_raw("""
+                                   
+                                   insert into message (content , reply_to_message_id,sender_id , chat_id )
+                                   values ($1,$2,$3,$4)
+                                   
+                                   """,content,message_id,payload["id"],exists[0]["chat_id"])
+    
+    return ChatApiResponse(message="successfully replied message")
+    
+    
+    
+    
+    
+    
+    
+    return ChatApiResponse(message="Message Replied Succesfully")  
+         
         
         
                 

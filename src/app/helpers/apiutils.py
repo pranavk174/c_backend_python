@@ -5,6 +5,7 @@ import uuid
 from fastapi import Response
 from prisma import Prisma
 
+from app.utils.pydanticTypes.Chat.types import Message
 from app.utils.pydanticTypes.User.types import verifyOtpInput
 from app.utils.database import db
 from app.utils.Apiresponses import User
@@ -175,6 +176,59 @@ async def check_chat_exists(reciever_ids, sender_id,db:Prisma):
     
     return exists
 
+async def check_single_message_existance(message_id:int,tx):
+    result =await tx.query_raw("""
+                                            
+                                            select id,chat_id , sender_id,content from message where id = $1 AND is_deleted = false 
+                                            
+                                            """,message_id)
+    
+    if len(result) == 0:
+        raise AppError("Message does not exist!",status=404)
+    return result
+    
+    
+async def check_multiple_message_existance(message_ids: list[int], tx:Prisma):
+
+    result = await tx.query_raw(
+        """
+         SELECT id, chat_id, sender_id, content
+        FROM message
+        WHERE id = ANY($1::int[])
+        AND is_deleted = false
+        """,
+        message_ids
+    )
+    
+    print(result, "result in message existance")
+    if len(result) != len(message_ids) :
+            raise AppError(message=" Some Message does not exist!",status=404)
+
+    return result
+
+def is_my_message(message_ids:List[Message],chat_id:int,payload:User):
+    if len(message_ids) <= 0 or not chat_id or not payload:
+        raise AppError(message="Data is missing")
+    
+    if any(message["sender_id"] != payload["id"] for message in message_ids):
+        raise AppError(message="Unauthorized: You cannot access these messages because you are not the sender")
+    
+    return True
+    
+    
+async def is_exists_in_delete_for_me(message_ids:List[int],user_id:int,tx:Prisma):
+      if len(message_ids) <= 0 or not user_id:
+            raise AppError(message="Data is missing")
+        
+      exists = await tx.query_raw("""
+                                  
+                                  select message_id from delete_for_me where message_id = ANY($1::int[]) and user_id = $2
+                                  
+                                  """ , message_ids,user_id )
+      if len(exists) != len(message_ids):
+          raise AppError(message="This Message does not Exists")
+      
+      
 
 async def filtered_recievers(chat_ids:List[int],reciever_ids:List[int],sender_id:int,db:Prisma):
     if len(chat_ids) <=0 or len(reciever_ids) <=0 :
@@ -188,4 +242,4 @@ async def filtered_recievers(chat_ids:List[int],reciever_ids:List[int],sender_id
     
     return filtered
     
-    
+  

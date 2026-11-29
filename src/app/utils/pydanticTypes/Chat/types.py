@@ -127,6 +127,8 @@ class DeleteType(str, Enum):
     # Apne GraphQL enum ke actual values yahan add karna
     FOR_ME = "FOR_ME"
     FOR_EVERYONE = "FOR_EVERYONE"
+    
+
 
 
 class Media(BaseModel):

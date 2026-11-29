@@ -2,9 +2,9 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends
 
-from app.apis.chats import create_group, edit_message, get_wallpaper, create_chat, get_chat_by_id,get_all_chats,get_all_members, get_emojis, send_message
+from app.apis.chats import create_group, delete_message, edit_message, get_wallpaper, create_chat, get_chat_by_id,get_all_chats,get_all_members, get_emojis, send_message
 from app.middlewares.auth import is_chat_member, is_logged_in
-from app.utils.pydanticTypes.Chat.types import ChatApiResponse, Media, create_group_input
+from app.utils.pydanticTypes.Chat.types import ChatApiResponse, DeleteType, Media, create_group_input
 
 chat_router = APIRouter(dependencies=[Depends(is_logged_in)])
 
@@ -53,3 +53,7 @@ async def send_new_message(chat_ids:Optional[list[int]] = None,reciever_ids:Opti
 @chat_router.put("/edit-message",response_model=ChatApiResponse)
 async def edit_message_api(message_id:int , content:str , data=Depends(is_logged_in)):
     return await edit_message(data,message_id,content)
+
+@chat_router.delete("/delete-message",response_model=ChatApiResponse)
+async def delete_message_api(message_ids:List[int],delete_type:DeleteType,data=Depends(is_logged_in)):
+    return await delete_message(data,message_ids,delete_type=delete_type.upper())
