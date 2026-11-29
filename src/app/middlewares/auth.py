@@ -1,3 +1,5 @@
+from typing import List
+
 from fastapi import Cookie, Depends, HTTPException, Request
 
 from app.utils.Apierros import AppError
@@ -65,5 +67,16 @@ async def is_chat_member(chat_id:int,data = Depends(is_logged_in)):
                   )
      return data
 
-    
+
+
+async def is_member_in_all_chats(chat_ids:List[int],user_id:int):
+    if len(chat_ids) <=0 or not user_id :
+        raise AppError(
+                      message = "Data is Missing",status=400,success= False
+                  )
      
+    is_member = await db.query_raw("""
+                                   
+                                   
+                                   
+                                   """)

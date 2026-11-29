@@ -771,23 +771,48 @@ async def reply_message(payload:User,message_id:int,content:str,media:Media):
     
     
     async with db.tx() as tx:
-        reply = await tx.query_raw("""
+        await tx.query_raw("""
                                    
                                    insert into message (content , reply_to_message_id,sender_id , chat_id )
                                    values ($1,$2,$3,$4)
                                    
                                    """,content,message_id,payload["id"],exists[0]["chat_id"])
-    
-    return ChatApiResponse(message="successfully replied message")
-    
-    
-    
-    
-    
-    
-    
     return ChatApiResponse(message="Message Replied Succesfully")  
          
+         
+
+async def react_message(payload:User,message_id:int , reaction_id:int):
+    if not message_id or not reaction_id:
+        raise AppError(message="Data is missing")
+    
+    exists = await check_single_message_existance(message_id,db)
+    await is_chat_member(exists[0]["chat_id"],payload)
+    
+    
+    async with db.tx() as tx:
+        await tx.query_raw("""
+                           insert into message_reaction (messae_id , reaction_id , user_id) values($1,$2,$3) ON CONFLICT (message_id, user_id)
+                            DO UPDATE SET
+                                reaction_id = EXCLUDED.reaction_id;
+                           """,message_id,reaction_id,payload["id"])
+    
+    return ChatApiResponse(message="Successfully reacted",status=201)
+
+
+
+async def forward_messages(payload:User , message_ids:List[int],chat_ids:List[int],reciever_ids:List[int]):
+    if len(message_ids) <= 0:
+        raise AppError("Message data is missing")
+    
+    if chat_ids and len(chat_ids) <=0 and reciever_ids and len(reciever_ids) <= 0:
+        raise AppError("data is missing")
+    
+    async with db.tx() as tx:
+        if chat_ids and len(chat_ids) > 0:
+            
+        
+    
+    
         
         
                 
