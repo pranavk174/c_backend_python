@@ -258,11 +258,11 @@ async def refresh_token(req: Request, response: Response):
     token = req.cookies.get("refresh_token")
     if not token:
         raise AppError(message="No refresh Token", status=401, success=False)
-    print(token, "token in refresh")
+    # print(token, "token in refresh")
     payload = tokenValidator(token, type="refresh")
 
     exists = await device_check(payload)
-    print(exists, "existss dataaa", payload["device_id"], payload["id"])
+    # print(exists, "existss dataaa", payload["device_id"], payload["id"])
     if len(exists) == 0:
         response.delete_cookie("access_token")
         response.delete_cookie("refresh_token")

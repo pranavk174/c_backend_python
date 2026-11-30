@@ -178,9 +178,23 @@ async def check_chat_exists(reciever_ids, sender_id,db:Prisma):
 
 async def check_single_message_existance(message_id:int,tx):
     result =await tx.query_raw("""
-                                            
-                                            select id,chat_id , sender_id,content from message where id = $1 AND is_deleted = false 
-                                            
+                                     
+                                      SELECT
+                                                 m.id,
+                                                 m.chat_id,
+                                                 m.sender_id,
+                                                 m.content,
+                                                 m.forwarded_from_message_id,
+                                                 a.url,
+                                                 a.file_type,
+                                                 a.file_name,
+                                                 a.file_size,
+                                                 a.attachment_id
+                                             FROM message m
+                                             INNER JOIN attachment a
+                                                 ON m.id = a.message_id
+                                             WHERE m.id = $1::int
+                                             AND m.is_deleted = false
                                             """,message_id)
     
     if len(result) == 0:
@@ -188,19 +202,54 @@ async def check_single_message_existance(message_id:int,tx):
     return result
     
     
-async def check_multiple_message_existance(message_ids: list[int], tx:Prisma):
+async def check_multiple_message_existance(message_ids: list[int], tx:Prisma | None = None):
 
-    result = await tx.query_raw(
+    global result
+    if not tx:
+        result = await db.query_raw(
         """
-         SELECT id, chat_id, sender_id, content
-        FROM message
-        WHERE id = ANY($1::int[])
-        AND is_deleted = false
+        SELECT
+            m.id,
+            m.chat_id,
+            m.sender_id,
+            m.content,
+            a.url,
+            a.file_type,
+            a.file_name,
+            a.file_size,
+            a.attachment_id
+        FROM message m
+        left JOIN attachment a
+            ON m.id = a.message_id
+        WHERE m.id = ANY($1::int[])
+        AND m.is_deleted = false
         """,
         message_ids
     )
-    
-    print(result, "result in message existance")
+
+    else :
+        result = await tx.query_raw(
+                    """
+                    SELECT
+                        m.id,
+                        m.chat_id,
+                        m.sender_id,
+                        m.content,
+                        a.url,
+                        a.file_type,
+                        a.file_name,
+                        a.file_size,
+                        a.attachment_id
+                    FROM message m
+                    left JOIN attachment a
+                        ON m.id = a.message_id
+                    WHERE m.id = ANY($1::int[])
+                    AND m.is_deleted = false
+                    """,
+                    message_ids
+                )
+           
+    print(result, "result in message existance",message_ids)
     if len(result) != len(message_ids) :
             raise AppError(message=" Some Message does not exist!",status=404)
 
@@ -240,6 +289,42 @@ async def filtered_recievers(chat_ids:List[int],reciever_ids:List[int],sender_id
     
     print(filtered , "filtered recieverssss")
     
-    return filtered
+    return filtered ,exists
+
+
+async def is_member_of_all_chats(chat_ids:List[int],user_id:int):
+    if len(chat_ids) <=0 or not user_id:
+        raise AppError(message="Data is Missing")
+    
+    
+    is_member = db.query_raw("""
+                             
+                             SELECT
+    COUNT(DISTINCT chat_id) = cardinality($1::int[]) AS is_member
+FROM chat_member
+WHERE user_id = $2
+AND chat_id = ANY($1]::int[]);
+                             
+                             """,chat_ids , user_id)
+    
+    if not is_member:
+        raise AppError(message="You are not member of some of these chats please select correct chats")
+    
+    return is_member
+
+
+async def get_attachments(message_ids:List[int]):
+    if len(message_ids) <=0:
+        raise AppError(message="Data is missing")
+    
+    attachments = await db.query_raw("""
+                                     
+                                     select * from attachment WHERE message_id = ANY($1::INT[]);
+                                     
+                                     """,message_ids)
+    
+    return attachments
+    
+    
     
   

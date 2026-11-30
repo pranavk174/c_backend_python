@@ -2,9 +2,12 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends
 
-from app.apis.chats import create_group, delete_message, edit_message, get_wallpaper, create_chat, get_chat_by_id,get_all_chats,get_all_members, get_emojis, send_message
+from app.apis.chats import create_group, delete_message, edit_message, forward_messages, get_wallpaper, create_chat, get_chat_by_id,get_all_chats,get_all_members, get_emojis, seen_message, send_message, set_wallpaper
+from app.helpers.apiutils import check_multiple_message_existance
 from app.middlewares.auth import is_chat_member, is_logged_in
+from app.utils.Apierros import AppError
 from app.utils.pydanticTypes.Chat.types import ChatApiResponse, DeleteType, Media, create_group_input
+from app.utils.utils import is_image_url
 
 chat_router = APIRouter(dependencies=[Depends(is_logged_in)])
 
@@ -57,3 +60,23 @@ async def edit_message_api(message_id:int , content:str , data=Depends(is_logged
 @chat_router.delete("/delete-message",response_model=ChatApiResponse)
 async def delete_message_api(message_ids:List[int],delete_type:DeleteType,data=Depends(is_logged_in)):
     return await delete_message(data,message_ids,delete_type=delete_type.upper())
+
+
+#  under implentation stage , yet not completed very complex logic
+@chat_router.post("/forward-message",response_model=ChatApiResponse)  
+async def forward_message_api(message_ids:List[int],chat_ids: Optional[List[int]] = None,
+    reciever_ids: Optional[List[int]] = None,payload=Depends(is_logged_in)):
+    # print(chat_data , "chat_dataasddasasa")
+    return await forward_messages(payload,message_ids,chat_ids,reciever_ids)
+
+
+@chat_router.post("/seen_message", response_model=ChatApiResponse)
+async def seen_message_api(message_ids:List[int], data = Depends(is_logged_in)):
+    return await seen_message(data,message_ids)
+
+
+@chat_router.post("/set_wallpaper", response_model=ChatApiResponse)
+async def set_wallpaper_api(message_ids:List[int] ,image_url = Depends(is_image_url), data = Depends(is_logged_in)):
+    if not image_url:
+        raise AppError(message="Not a valid Image url")
+    return await set_wallpaper(data,message_ids)

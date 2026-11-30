@@ -185,3 +185,15 @@ async def device_check(payload):
             
         )
      return exists
+ 
+
+import re
+
+IMAGE_REGEX = re.compile(
+    r"^https?://.+\.(?:jpg|jpeg|png|gif|webp|svg|bmp|avif)(?:\?.*)?$",
+    re.IGNORECASE
+)
+
+def is_image_url(url: str) -> bool:
+    
+    return bool(IMAGE_REGEX.match(url))

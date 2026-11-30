@@ -1,7 +1,7 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 import asyncio
 from datetime import datetime, timedelta , timezone
-from app.helpers.apiutils import check_chat_exists, check_multiple_message_existance, check_single_message_existance, check_user_existense, create_chat_by_type, filtered_recievers, is_exists_in_delete_for_me, is_my_message
+from app.helpers.apiutils import check_chat_exists, check_multiple_message_existance, check_single_message_existance, check_user_existense, create_chat_by_type, filtered_recievers, get_attachments, is_exists_in_delete_for_me, is_member_of_all_chats, is_my_message
 from app.middlewares.auth import is_chat_member
 from app.utils.Apierros import AppError
 from app.utils.database import db
@@ -798,26 +798,255 @@ async def react_message(payload:User,message_id:int , reaction_id:int):
     
     return ChatApiResponse(message="Successfully reacted",status=201)
 
-
-
-async def forward_messages(payload:User , message_ids:List[int],chat_ids:List[int],reciever_ids:List[int]):
-    if len(message_ids) <= 0:
+# very complec logic  still have bugs in it need to be fixed....
+async def forward_messages(
+    payload: User,
+    message_ids: List[int],
+    chat_ids: Optional[List[int]] = None,
+    reciever_ids: Optional[List[int]] = None
+):
+    # 1. Validate request
+    if not message_ids:
         raise AppError("Message data is missing")
+
+    if  (chat_ids or len(chat_ids) <= 0) and  (reciever_ids and len(reciever_ids) <= 0):
+        raise AppError("Chat or receiver data is missing")
+
+    message_ids = list(set(message_ids))
+    chat_ids = list(set(chat_ids))
+    reciever_ids = list(set(reciever_ids))
+
+    # 2. Check original messages
+    messages = await check_multiple_message_existance(
+        message_ids,
+        db
+    )
+
+    # 3. Verify source chat membership
+    source_chat_ids = list({
+        m["chat_id"] for m in messages
+    })
+
+    is_source_member = await is_member_of_all_chats(
+        source_chat_ids,
+        payload["id"]
+    )
+
+    # 4. Verify destination chat membership
+    if chat_ids:
+        is_destination_member = await is_member_of_all_chats(
+            chat_ids,
+            payload["id"]
+        )
+
+    # 5. Resolve chats and forward messages
+    async with db.tx() as tx:
+
+        final_chat_ids = list(chat_ids)
+
+        # =========================
+        # Resolve private chats
+        # =========================
+
+        if reciever_ids:
+
+            chat_exists = await check_chat_exists(
+                reciever_ids,
+                payload["id"],
+                tx
+            )
+
+            existing_receiver_ids = {
+                c["member_id"] for c in chat_exists
+            }
+
+            existing_chat_ids = [
+                c["chat_id"] for c in chat_exists
+            ]
+
+            remaining_receiver_ids = [
+                r for r in reciever_ids
+                if r not in existing_receiver_ids
+            ]
+
+            final_chat_ids.extend(existing_chat_ids)
+
+            # Create missing private chats
+            if remaining_receiver_ids:
+
+                new_chat = await create_chat_by_type(
+                    payload,
+                    tx,
+                    remaining_receiver_ids,
+                    "private"
+                )
+
+                final_chat_ids.extend(
+                    c["id"] for c in new_chat
+                )
+
+        # Remove duplicate chat IDs
+        final_chat_ids = list(set(final_chat_ids))
+
+        if not final_chat_ids:
+            raise AppError("No destination chats found")
+
+        # =========================
+        # Bulk insert messages
+        # =========================
+
+        mapping = await tx.query_raw(
+            """
+            WITH source_messages AS (
+                SELECT
+                    id AS old_message_id,
+                    content,
+                    chat_id AS source_chat_id
+                FROM message
+                WHERE id = ANY($1::int[])
+                  AND is_deleted = false
+            ),
+
+            destination_chats AS (
+                SELECT DISTINCT
+                    unnest($2::int[]) AS chat_id
+            ),
+
+            inserted AS (
+                INSERT INTO message (
+                    chat_id,
+                    sender_id,
+                    content,
+                    forwarded_from_message_id,
+                    is_forwarded
+                )
+                SELECT
+                    c.chat_id,
+                    $3,
+                    m.content,
+                    m.old_message_id,
+                    c.chat_id <> m.source_chat_id
+                FROM destination_chats c
+                CROSS JOIN source_messages m
+
+                RETURNING
+                    id,
+                    chat_id,
+                    forwarded_from_message_id
+            )
+
+            SELECT
+                forwarded_from_message_id AS old_message_id,
+                id AS new_message_id,
+                chat_id
+            FROM inserted
+            """,
+            message_ids,
+            final_chat_ids,
+            payload["id"]
+        )
+
+        # =========================
+        # Validate inserted messages
+        # =========================
+
+        expected_count = (
+            len(message_ids) * len(final_chat_ids)
+        )
+
+        if len(mapping) != expected_count:
+            raise AppError("Message forwarding failed")
+
+        # =========================
+        # Old -> New message mapping
+        # =========================
+
+        old_ids = [
+            m["old_message_id"] for m in mapping
+        ]
+
+        new_ids = [
+            m["new_message_id"] for m in mapping
+        ]
+
+        # =========================
+        # Bulk insert attachments
+        # =========================
+
+        await tx.execute_raw(
+            """
+            WITH message_mapping AS (
+                SELECT *
+                FROM unnest(
+                    $1::int[],
+                    $2::int[]
+                ) AS m(old_message_id, new_message_id)
+            )
+
+            INSERT INTO attachment (
+                message_id,
+                url,
+                file_type,
+                file_name,
+                file_size
+            )
+
+            SELECT
+                mm.new_message_id,
+                a.url,
+                a.file_type,
+                a.file_name,
+                a.file_size
+
+            FROM message_mapping mm
+
+            INNER JOIN attachment a
+                ON a.message_id = mm.old_message_id
+            """,
+            old_ids,
+            new_ids
+        )
+
+    return ChatApiResponse(message="Message forwarded Successfully")
+   
+   
+
+async def seen_message(payload:User , message_ids:List[int]):
+    if len(message_ids) <= 0:
+        raise AppError(message="Data is missing")
     
-    if chat_ids and len(chat_ids) <=0 and reciever_ids and len(reciever_ids) <= 0:
-        raise AppError("data is missing")
+    
+    exists =await check_multiple_message_existance(message_ids,db)
+    
+    await is_chat_member(exists[0]["chat_id"],payload)
+    
+    if any(chat["sender_id"] == payload["id"] for chat in exists):
+        raise AppError(message="You cannot mark seen your messages")
     
     async with db.tx() as tx:
-        if chat_ids and len(chat_ids) > 0:
-            
+        await tx.query_raw("""
+                           
+                            INSERT INTO seen_message (user_id, message_id)
+                            SELECT $1, unnest($2::int[])
+                            ON CONFLICT (user_id, message_id) DO NOTHING;
+                           
+                           """,payload["id"],message_ids)
         
+    return ChatApiResponse(message="Message seen successfully")
+
+
+
+
+async def set_wallpaper(payload:User , url:str):
     
+    added = await db.query_raw("""
+                               
+                               insert into wallpapers (url , user_id) values($1,$2) on conflict (user_id) do update set url = EXCLUDED.url ;
+                               """,url,payload["id"]
+                               )
     
+    return ChatApiResponse(message="Successfully set Wallpaper",status=201)
+
+
         
         
-                
-        
-        
-    
-    
-      
