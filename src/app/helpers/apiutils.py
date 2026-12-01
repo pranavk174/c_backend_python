@@ -155,7 +155,7 @@ async def check_user_existense(reciever_ids:List[int],db:Prisma):
     
     return data
 
-async def check_chat_exists(reciever_ids, sender_id,db:Prisma):
+async def check_chat_exists(reciever_ids:List[int], sender_id:int,db:Prisma):
     if len(reciever_ids) <= 0 or not sender_id:
         raise AppError(message="Data is missing")
     
@@ -328,3 +328,41 @@ async def get_attachments(message_ids:List[int]):
     
     
   
+async def check_blocked(user_id:int, second_user_id:int):
+    
+    if not user_id or not second_user_id:
+        raise AppError(message="Data is missing")
+    
+    result = await db.query_raw(
+        """
+        SELECT EXISTS (
+        SELECT 1
+        FROM (
+            SELECT DISTINCT ON (user_id, blocked_user_id)
+                user_id,
+                blocked_user_id,
+                blocked,
+                blocked_at,
+                unblocked_at
+            FROM chat_app.block
+            WHERE
+                (user_id = $1 AND blocked_user_id = $2)
+                OR
+                (user_id = $2 AND blocked_user_id = $1)
+            ORDER BY
+                user_id,
+                blocked_user_id,
+                blocked_at DESC,
+                block_id DESC
+        ) latest_blocks
+        WHERE blocked = TRUE
+          AND unblocked_at IS NULL
+    ) AS is_blocked;
+        """,
+        user_id,
+        second_user_id
+    )
+    
+    return result
+    
+    

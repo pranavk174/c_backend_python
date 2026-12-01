@@ -77,6 +77,20 @@ async def is_member_in_all_chats(chat_ids:List[int],user_id:int):
      
     is_member = await db.query_raw("""
                                    
+                                   SELECT NOT EXISTS (
+    SELECT 1
+    FROM unnest($1::int[] AS requested(chat_id)
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM chat_app.chat_member cm
+        WHERE cm.chat_id = requested.chat_id
+          AND cm.member_id = $2
+          AND cm.left_at IS NULL
+    )
+) AS is_valid;
                                    
-                                   
-                                   """)
+                                   """,chat_ids,user_id)
+    if not is_member:
+        raise AppError(message="you dont have access of this data, please choose correct data")
+    
+    return is_member
