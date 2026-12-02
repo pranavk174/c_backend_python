@@ -3,7 +3,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
-from app.apis.story import create_story, get_stories, like_story, reply_to_story, seen_story
+from app.apis.story import create_story, delete_story, get_stories, like_story, reply_to_story, seen_story
 from app.middlewares.auth import is_logged_in
 from app.utils.pydanticTypes.Chat.types import Media
 from app.utils.pydanticTypes.Story.types import CreateStoryInput, StoryApiResponse, StoryInput
@@ -34,5 +34,13 @@ async def seen_story_api(story_id:int,liked:bool,reaction_id:Optional[int]= None
 
 
 @story_router.post("/reply-story",response_model=StoryApiResponse)
-async def reply_story_api(story_id:int,content:str,attachments:Optional[List[Media]]= None,data = Depends(is_logged_in)):
+async def reply_story_api(story_id:int,content:str,attachments:Optional[List[Media]]= [],data = Depends(is_logged_in)):
     return await reply_to_story(data ,story_id,content,attachments)
+
+
+@story_router.post("/delete-story",response_model=StoryApiResponse)
+async def delete_story_api(story_id:int,data = Depends(is_logged_in)):
+    return await delete_story(data ,story_id)
+
+
+

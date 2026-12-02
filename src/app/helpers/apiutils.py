@@ -126,7 +126,53 @@ async def create_chat_by_type(payload:User ,tx:Prisma,reciever_id: Union[list[in
                            
                            """, reciever_id , data[0]["id"]  )
         return data
-    
+    elif chat_type == "private" and isinstance(reciever_id, list) :
+            
+            inputs = [
+                {
+                    "chat_type" :chat_type,
+                }
+                for r in reciever_id
+            ]
+            
+            data = await tx.query_raw("""
+                                      insert into chat (chat_type)
+                                      
+                                      SELECT *
+                                                                                                                                            FROM UNNEST(
+                                                                                                                                                $1::text[],
+                                                                                                                                               
+                                                                                                                                              
+                                                                                                                                            )
+                                                                           
+                                      
+                                      """,inputs)
+            
+            chat_members = [
+                {
+                    "chat_id" :c["id"],
+                    "member_id" : m
+                }
+                for c in data
+                for m in reciever_id
+            ]
+            
+            await tx.query_raw("""
+                               
+                               insert into chat_member (member_id , chat_id)
+                               SELECT *
+                                                                                                                                     FROM UNNEST(
+                                                                                                                                         $1::integer[],
+                                                                                                                                         $2::integer[],
+                                                                                                                                     )
+                                                                    
+                          
+                               
+                               """, [m["member_id"] for m in chat_members],
+                               [m["chat_id"] for m in chat_members]
+                               )
+            return data
+       
     else:
         raise AppError(message="Invalid chat Type or member data")
         
@@ -162,7 +208,7 @@ async def check_chat_exists(reciever_ids:List[int], sender_id:int,db:Prisma):
     member_ids = sorted(set([sender_id, *reciever_ids]))
 
     exists = await db.query_raw("""
-        SELECT chat_id, member_id
+        SELECT chat_id, member_id 
         FROM chat_member
         WHERE chat_id IN (
             SELECT chat_id
@@ -191,7 +237,7 @@ async def check_single_message_existance(message_id:int,tx):
                                                  a.file_size,
                                                  a.attachment_id
                                              FROM message m
-                                             INNER JOIN attachment a
+                                             left JOIN attachment a
                                                  ON m.id = a.message_id
                                              WHERE m.id = $1::int
                                              AND m.is_deleted = false
@@ -271,10 +317,10 @@ async def is_exists_in_delete_for_me(message_ids:List[int],user_id:int,tx:Prisma
         
       exists = await tx.query_raw("""
                                   
-                                  select message_id from delete_for_me where message_id = ANY($1::int[]) and user_id = $2
+                                  select message_id from message_delete_for_me where message_id = ANY($1::int[]) and user_id = $2
                                   
                                   """ , message_ids,user_id )
-      if len(exists) != len(message_ids):
+      if len(exists) == len(message_ids):
           raise AppError(message="This Message does not Exists")
       
       

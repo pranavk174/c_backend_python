@@ -396,13 +396,13 @@ async def like_story(payload:User,story_id:int,liked:bool,reaction_id:Optional[i
        
     
 # under testing this api is 
-async def reply_to_story(payload:User,story_id:int,content:str, attachments:Optional[List[Media]]= None):
+async def reply_to_story(payload:User,story_id:int,content:str, attachments:Optional[List[Media]]= []):
     if not story_id or (not content and not attachments):
         raise AppError(message="Data is Missing")
     
     story = await check_story_existance(story_id)
     if(story[0]["user_id"] == payload["id"]):
-                raise AppError(message="Ypu can not reply to your own story")
+                raise AppError(message="You can not reply to your own story")
             
     result = await check_blocked(payload["id"],story[0]["user_id"])
     is_blocked = result[0]["is_blocked"]
@@ -411,7 +411,7 @@ async def reply_to_story(payload:User,story_id:int,content:str, attachments:Opti
                 raise AppError(message="You can not reply this story as you are blocked or you have blocked that person")
             
     
-    chat_exists = await check_chat_exists(story[0]["user_id"],payload["id"],db)
+    chat_exists = await check_chat_exists([story[0]["user_id"]],payload["id"],db)
     async with db.tx() as tx:
         global chat_id
         if len(chat_exists) <= 0:
@@ -461,7 +461,131 @@ async def reply_to_story(payload:User,story_id:int,content:str, attachments:Opti
         
         
         return StoryApiResponse(message=f"Sucessfully Replied story",status=201)
+ 
+
+async def delete_story(payload:User,story_id:int):
+    if not story_id :
+        raise AppError(message="Data is missing")   
+    
+    story = await check_story_existance(story_id)
+    if(story[0]["user_id"] != payload["id"]):
+                raise AppError(message="You can not Delete to other's story")
+            
+
+    async with db.tx() as tx:
+        await tx.query_raw("""
+                           
+                           update story set is_deleted = false where id = $1 and user_id = $2
+                           
+                           """,story_id,payload["id"])
+    
+    
+    return StoryApiResponse(message="Successfully deleted the story")
+       
+
+async def forward_story(payload:User,story_id:int,reciever_ids:Optional[List[int]]= [],chat_ids:Optional[List[int]]=[]):
+    if not story_id or (len(reciever_ids) <= 0 and len(chat_ids) <=0):
+        raise AppError(message="Data is missing") 
+    
+    
+    story = await check_story_existance(story_id)
+    
+    async with db.tx() as tx:
+        global all_chat_ids
         
+        if len(reciever_ids) >= 1:
+            chat_exists = await check_chat_exists(reciever_ids,payload["id"],tx)
+            
+            all_chat_ids.extend([c["chat_id"] for c in chat_exists] + chat_ids)
+            remaining_ids = [
+                        m for m in reciever_ids
+                        if m not in [r["member_id"] for r in chat_exists]
+                    ]
+            if len(remaining_ids) >=1:
+                create_chat = await create_chat_by_type(payload,tx,remaining_ids,"private")
+                all_chat_ids.extend([c["id"] for c in create_chat])
+        
+        if len(chat_ids) >= 1:
+            chat_details = await tx.query_raw("""
+                                              select id , chat_type from chat where id = ANY($1::int[]) and is_deleted = false
+                                              
+                                              """,chat_ids)
+            
+            if len(chat_ids) != len(chat_details):
+                raise AppError(message="Chat does not exist")
+            
+            if any(c["chat_type"] == "group" for c in chat_details):
+                group_ids = [ c["id"]  for c in chat_details if c["chat_type"] == "group"]
+                
+                is_group_member = await tx.query_raw("""
+                                                     
+                                                     select group_id from groups where chat_id = ANY($1::int[]) and is_deleted = false
+                                                     
+                                                     """,group_ids)
+                
+                if len(is_group_member) != len(group_ids):
+                    raise AppError(message="Chat does not exist")
+                
+                
+                is_member = await tx.query_raw(
+                                """
+                                SELECT EXISTS (
+                                    SELECT 1
+                                    FROM chat_app.chat_member
+                                    WHERE chat_id = EVERY($1::int[])
+                                    AND member_id = $2
+                                    AND left_at IS NULL
+                                ) AS is_member
+                                """,
+                                group_ids,
+                                payload["id"]
+                            )
+                if not is_member[0]["is_member"]:
+                    raise AppError(message="you are not member of this chat")
+                
+                all_chat_ids.extend(group_ids)
+                
+        message = [
+            {
+                "content": story[0]["content"],
+                "sender_id" :payload["id"],
+                "chat_id" : c,
+                "story_id" :story_id
+            }
+            for c in list[set(all_chat_ids)]
+        ]
+                
+        add_message = await tx.query_raw("""
+                                         
+                                         
+                                         insert into message (content ,sender_id,chat_id ,story_id) 
+                                         SELECT *
+                                                                                                      FROM UNNEST(
+                                                                                                          $1::text[],
+                                                                                                          $2::integer[],
+                                                                                                          
+                                                                                                          $3::integer[],
+                                                                                                          $4::integer[],
+                                                                                                        
+                                                                                                      )
+                                         
+                                         """,
+                                         [m["content"] for m in message],
+                                         [m["sender_id"] for m in message],
+                                         [m["chat_id"] for m in message],
+                                         [m["story_id"] for m in message]
+                                         
+                                         )
+
+                
+                
+                
+                
+                
+                
+            
+        
+      
         
         
         

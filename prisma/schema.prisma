@@ -67,7 +67,6 @@ model chat_member {
   chat      chat        @relation(fields: [chat_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_chat_member_chat")
   users     users       @relation(fields: [member_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_chat_member_user")
 
-  @@unique([member_id, chat_id], map: "uq_member_chat")
   @@index([chat_id], map: "idx_chat_member_chat_id")
   @@index([joined_at], map: "idx_joined_at")
   @@index([left_at], map: "idx_left_at")

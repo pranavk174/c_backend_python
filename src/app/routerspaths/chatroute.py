@@ -2,7 +2,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends
 
-from app.apis.chats import create_group, delete_message, edit_message, forward_messages, get_wallpaper, create_chat, get_chat_by_id,get_all_chats,get_all_members, get_emojis, seen_message, send_message, set_wallpaper
+from app.apis.chats import create_group, delete_message, edit_message, forward_messages, get_wallpaper, create_chat, get_chat_by_id,get_all_chats,get_all_members, get_emojis, reply_message, seen_message, send_message, set_wallpaper
 from app.helpers.apiutils import check_multiple_message_existance
 from app.middlewares.auth import is_chat_member, is_logged_in
 from app.utils.Apierros import AppError
@@ -27,6 +27,11 @@ async def get_all_chatss(
 @chat_router.post("/new-chat", response_model=ChatApiResponse)
 async def create_new_chat(member_id: int, data=Depends(is_logged_in)):
     return await create_chat(member_id, data)
+
+@chat_router.post("/reply-message", response_model=ChatApiResponse)
+async def reply_message_api(message_id: int,content:str,media:Optional[List[int]]=[] ,data=Depends(is_logged_in)):
+    return await reply_message(data,message_id,content,media)
+
 
 
 @chat_router.get("/get_chat_members",response_model=ChatApiResponse)

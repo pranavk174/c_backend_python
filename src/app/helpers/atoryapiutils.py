@@ -9,7 +9,7 @@ async def check_story_existance(story_id:int):
     now = datetime.now(timezone.utc)
     exists = await db.query_raw("""
                                
-                               select id,user_id from story where id = $1 and expires_at >= $2::timestamptz and is_deleted = false
+                               select id,user_id,content from story where id = $1 and expires_at >= $2::timestamptz and is_deleted = false
                                
                                """,story_id ,now )
     
